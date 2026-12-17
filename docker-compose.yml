@@ -1,0 +1,87 @@
+# Starts the API together with the monitoring and logging tools.
+#   docker compose up -d --build
+# App:        http://localhost:8000/docs
+# Prometheus: http://localhost:9090
+# Grafana:    http://localhost:3000   (login from .env, default admin / admin)
+
+services:
+  app:
+    build: .
+    image: diabetes-risk-api:local
+    container_name: diabetes-api
+    ports:
+      - "8000:8000"
+    environment:
+      STUDENT_NAME: ${STUDENT_NAME:-CHANGE_ME}
+      STUDENT_ID: ${STUDENT_ID:-CHANGE_ME}
+      LOG_LEVEL: INFO
+    labels:
+      logging: "loki"          # Alloy only ships logs of containers with this label
+    restart: unless-stopped
+    networks: [observability]
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on: [app]
+    networks: [observability]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      STUDENT_NAME: ${STUDENT_NAME:-CHANGE_ME}
+      STUDENT_ID: ${STUDENT_ID:-CHANGE_ME}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on: [prometheus, loki]
+    networks: [observability]
+
+  # ---- Bonus (4th tool): logging with Grafana Loki ----
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: loki
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      - "3100:3100"
+    networks: [observability]
+
+  # Grafana Alloy reads the Docker container logs and pushes them to Loki.
+  # (Alloy replaces Promtail, which reached end-of-life in 2026.)
+  alloy:
+    image: grafana/alloy:v1.5.1
+    container_name: alloy
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "12345:12345"
+    depends_on: [loki]
+    networks: [observability]
+
+volumes:
+  prometheus-data:
+  grafana-data:
+
+networks:
+  observability:

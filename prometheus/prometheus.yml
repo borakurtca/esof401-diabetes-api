@@ -1,0 +1,21 @@
+global:
+  scrape_interval: 5s        # how often Prometheus pulls /metrics
+  evaluation_interval: 15s   # how often alert rules are checked
+
+rule_files:
+  - /etc/prometheus/alert_rules.yml
+
+scrape_configs:
+  # Our FastAPI application. "app" is the service name in docker-compose,
+  # Docker's internal DNS resolves it to the container.
+  - job_name: diabetes-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["app:8000"]
+        labels:
+          service: diabetes-api
+
+  # Prometheus monitors itself (useful to check it is healthy)
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

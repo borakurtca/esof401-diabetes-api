@@ -1,0 +1,41 @@
+digraph arch {
+  rankdir=LR;
+  graph [fontname="Helvetica", fontsize=12, nodesep=0.5, ranksep=0.8, pad=0.3, bgcolor="white"];
+  node  [fontname="Helvetica", fontsize=11, shape=box, style="rounded,filled", color="#444444", fillcolor="#F2F2F2"];
+  edge  [fontname="Helvetica", fontsize=9, color="#555555"];
+
+  dev   [label="Developer\n(git push)", shape=oval, fillcolor="#FFFFFF"];
+  gh    [label="GitHub repository\n(code, Dockerfile, configs)", fillcolor="#E8EEF7"];
+
+  subgraph cluster_ci {
+    label="CI/CD - GitHub Actions"; style="rounded,dashed"; color="#3B6FB6"; fontcolor="#3B6FB6";
+    build [label="build\n(install + train model)", fillcolor="#E8EEF7"];
+    test  [label="test\n(pytest + quality gate)", fillcolor="#E8EEF7"];
+    pkg   [label="package\n(docker build + smoke test)", fillcolor="#E8EEF7"];
+  }
+  ghcr  [label="GitHub Container\nRegistry (GHCR)", shape=cylinder, fillcolor="#E8EEF7"];
+
+  subgraph cluster_compose {
+    label="docker compose (local machine)"; style="rounded"; color="#2E8B57"; fontcolor="#2E8B57";
+    app   [label="diabetes-api\nFastAPI + scikit-learn\n/predict /health /model-info\n/metrics", fillcolor="#E5F4EA"];
+    prom  [label="Prometheus\n(scrape every 5s,\nalert rules)", fillcolor="#FDEBD9"];
+    alloy [label="Grafana Alloy\n(Docker log collector)", fillcolor="#F3E6F7"];
+    loki  [label="Loki\n(log storage)", fillcolor="#F3E6F7"];
+    graf  [label="Grafana\n(dashboard + log search)", fillcolor="#FFF4CC"];
+  }
+  user  [label="Client /\ntraffic.py", shape=oval, fillcolor="#FFFFFF"];
+  you   [label="Student\n(browser)", shape=oval, fillcolor="#FFFFFF"];
+
+  dev -> gh [label="push"];
+  gh -> build [label="trigger"];
+  build -> test -> pkg;
+  pkg -> ghcr [label="push image"];
+
+  user -> app [label="HTTP requests"];
+  prom -> app [label="pull /metrics", color="#D9822B", fontcolor="#D9822B"];
+  app -> alloy [label="JSON logs (stdout)", color="#8E44AD", fontcolor="#8E44AD", style=dashed];
+  alloy -> loki [label="push logs", color="#8E44AD", fontcolor="#8E44AD"];
+  graf -> prom [label="PromQL", color="#D9822B", fontcolor="#D9822B"];
+  graf -> loki [label="LogQL", color="#8E44AD", fontcolor="#8E44AD"];
+  you -> graf;
+}

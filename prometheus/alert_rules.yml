@@ -1,0 +1,45 @@
+groups:
+  - name: diabetes-api-alerts
+    rules:
+      # The API stopped answering Prometheus scrapes
+      - alert: ApiDown
+        expr: up{job="diabetes-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "diabetes-api is down"
+          description: "Prometheus could not scrape the API for 30 seconds."
+
+      # More than 5% of requests return a 5xx error
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{job="diabetes-api", status="5xx"}[1m]))
+            /
+          sum(rate(http_requests_total{job="diabetes-api"}[1m])) > 0.05
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx error rate on diabetes-api"
+          description: "{{ $value | humanizePercentage }} of requests failed in the last minute."
+
+      # 95th percentile latency above 1 second
+      - alert: SlowResponses
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{job="diabetes-api"}[1m]))) > 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 latency above 1s"
+
+      # The model file could not be loaded
+      - alert: ModelNotLoaded
+        expr: diabetes_model_loaded == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "ML model is not loaded - /predict returns 503"
