@@ -1,130 +1,147 @@
-# Diabetes Risk API - Package, Deploy and Observe
+# diabetes-risk-api
 
-ESOF401 Software Deployment and Maintenance - Final Assignment
-**Student:** *Bora Kurtca 20252022131*
+![CI](https://github.com/borakurtca/esof401-diabetes-api/actions/workflows/ci.yml/badge.svg)
 
-A small machine-learning service: a scikit-learn model that predicts diabetes risk
-(Pima Indians Diabetes data set) is served through a FastAPI web API, packaged with
-Docker, built and tested by GitHub Actions, and observed with Prometheus + Grafana
-(metrics) and Grafana Loki (logs).
+A small FastAPI service that serves a scikit-learn model for diabetes risk prediction,
+packaged with Docker, built and tested with GitHub Actions, and monitored with
+Prometheus, Grafana and Loki.
 
-> Educational demo only - this is \*\*not\*\* a medical diagnosis tool.
+Built for the ESOF401 Software Deployment and Maintenance final assignment.
+Bora Kurtca - 20252022131
 
-!\[Architecture](docs/architecture.png)
+> Not a medical tool. The model is trained on a public data set for demonstration only.
 
-## Chosen tools
+![Architecture](docs/architecture.png)
 
-|Phase|Tool|Files|
-|-|-|-|
-|Packaging|Docker Engine + Compose|`Dockerfile`, `docker-compose.yml`|
-|Deployment (CI/CD)|GitHub Actions (+ GHCR)|`.github/workflows/ci.yml`|
-|Monitoring|Prometheus + Grafana|`prometheus/\*.yml`, `grafana/\*\*`|
-|Logging (bonus, 4th tool)|Grafana Loki (+ Alloy collector)|`alloy/config.alloy`, Loki data source|
+## Stack
+
+| Stage | Tool | Config |
+|---|---|---|
+| Packaging | Docker, Docker Compose | `Dockerfile`, `docker-compose.yml` |
+| CI/CD | GitHub Actions, GHCR | `.github/workflows/ci.yml` |
+| Metrics | Prometheus, Grafana | `prometheus/`, `grafana/` |
+| Logs | Loki, Grafana Alloy | `alloy/config.alloy` |
+
+## Quick start
+
+Requirements: Docker Desktop (or Docker Engine with the Compose plugin) and about 8 GB of RAM.
+Python 3.10+ is only needed for the traffic script.
+
+```bash
+git clone https://github.com/borakurtca/esof401-diabetes-api.git
+cd esof401-diabetes-api
+
+cp .env.example .env
+docker compose up -d --build
+docker compose ps
+```
+
+The model is trained during the Docker build, so there is no separate training step.
+
+| Service | URL |
+|---|---|
+| API docs (Swagger) | http://localhost:8000/docs |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3000 (credentials in `.env`) |
+
+The dashboard is provisioned automatically under Dashboards -> ESOF401.
+
+To generate some load, including errors and slow requests:
+
+```bash
+python scripts/traffic.py --count 300
+```
+
+To stop everything:
+
+```bash
+docker compose down        # keep data
+docker compose down -v     # also remove Prometheus and Grafana volumes
+```
+
+### Windows notes
+
+- On PowerShell use `Copy-Item .env.example .env` instead of `cp`.
+- Docker Desktop should run on the WSL 2 backend. If the engine does not start, enable the
+  Virtual Machine Platform feature (`wsl --install` from an admin terminal) and reboot.
+- Open a new terminal after installing Docker Desktop, otherwise `docker` may not be on `PATH`.
 
 ## API
 
-|Method|Path|Description|
-|-|-|-|
-|GET|`/health`|Service and model status (200 ok / 503 degraded)|
-|GET|`/model-info`|Model name, version, test accuracy and ROC-AUC|
-|POST|`/predict`|Diabetes risk for one patient|
-|GET|`/metrics`|Prometheus metrics|
-|GET|`/docs`|Interactive Swagger UI|
-
-Example:
+| Method | Path | Description |
+|---|---|---|
+| GET | `/health` | Service and model status |
+| GET | `/model-info` | Model version and test metrics |
+| POST | `/predict` | Risk prediction for one patient |
+| GET | `/metrics` | Prometheus metrics |
 
 ```bash
-curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" \\
-  -d '{"pregnancies":2,"glucose":138,"blood\_pressure":72,"skin\_thickness":35,"insulin":0,"bmi":33.6,"diabetes\_pedigree":0.627,"age":47}'
-# {"prediction":1,"label":"high\_risk","probability":0.6...,"model\_version":"1.0.0"}
+curl -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{"pregnancies":2,"glucose":138,"blood_pressure":72,"skin_thickness":35,"insulin":0,"bmi":33.6,"diabetes_pedigree":0.627,"age":47}'
 ```
 
-## Run everything
-
-Requirements: Docker Desktop (or Docker Engine + Compose), Python 3.10+ for the traffic script, 8 GB RAM.
-
-```bash
-git clone https://github.com/<your-user>/<repo>.git
-cd <repo>
-
-cp .env.example .env                                   # then edit your name / ID
-python scripts/set\_student.py "Name Surname" 20XXXXXXX  # name in Grafana dashboard title
-
-docker compose up -d --build
-docker compose ps                                       # all containers "running", app "healthy"
-
-python scripts/traffic.py --count 300                   # normal requests + errors + slow requests
+```json
+{"prediction": 1, "label": "high_risk", "probability": 0.61, "model_version": "1.0.0"}
 ```
 
-|URL|What|
-|-|-|
-|http://localhost:8000/docs|API (Swagger)|
-|http://localhost:9090|Prometheus (Status → Targets, Alerts)|
-|http://localhost:3000|Grafana (user/password from `.env`, default admin/admin) → Dashboards → ESOF401|
+## CI/CD
 
-Log search in Grafana → Explore → Loki:
+The workflow runs on every push and pull request to `main`:
+
+1. **build**: install dependencies, train the model, upload it as an artifact
+2. **test**: run pytest, including a quality gate (accuracy >= 0.65, ROC-AUC >= 0.75)
+3. **package**: build the image, smoke-test the container and push it to
+   `ghcr.io/borakurtca/esof401-diabetes-api`
+
+No credentials are committed. The registry push uses the built-in `GITHUB_TOKEN`,
+and Grafana credentials are read from `.env`, which is git-ignored.
+
+## Observability
+
+**Metrics.** Standard HTTP metrics (`http_requests_total`, `http_request_duration_seconds`)
+plus model metrics: `diabetes_predictions_total`, `diabetes_risk_probability`,
+`diabetes_inference_seconds`, `diabetes_prediction_errors_total`, `diabetes_model_loaded`.
+
+**Alerts** (`prometheus/alert_rules.yml`): `ApiDown`, `HighErrorRate` (5xx > 5%),
+`SlowResponses` (p95 > 1s), `ModelNotLoaded`.
+
+**Logs.** The app writes JSON logs to stdout. Alloy collects them from Docker and
+sends them to Loki, with `level` as a label. Example queries in Grafana -> Explore -> Loki:
 
 ```logql
-{service="app"} | json                          # all logs
-{service="app", level="ERROR"}                  # filter by level
+{service="app"} | json
+{service="app", level="ERROR"}
 {service="app"} | json | path="/predict" | status >= 400
-{service="app"} |= "prediction made" | json | result="high\_risk"
 ```
 
-Stop: `docker compose down` (add `-v` to delete stored metrics and dashboards).
-
-## Run without Docker (development)
+## Local development
 
 ```bash
-python -m venv .venv \&\& source .venv/bin/activate      # Windows: .venv\\Scripts\\activate
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-python train.py                                        # creates model/model.joblib
+python train.py
 pytest -v
 uvicorn app.main:app --reload
 ```
 
-## CI/CD pipeline
-
-`.github/workflows/ci.yml` runs on every push to `main`:
-
-1. **build** - install dependencies, train the model, upload it as an artifact
-2. **test** - run pytest: API tests and a **model quality gate** (accuracy ≥ 0.65, ROC-AUC ≥ 0.75)
-3. **package** - build the Docker image, smoke-test the container (`/health`, `/predict`),
-push it to GitHub Container Registry as `ghcr.io/<user>/<repo>:<sha>` and `:latest`
-
-No secrets are stored in the repository: GHCR uses the automatic `GITHUB\_TOKEN`,
-Grafana credentials come from `.env` (ignored by git).
-
-## Observability
-
-**Metrics** (`/metrics`): `http\_requests\_total`, `http\_request\_duration\_seconds`
-(from prometheus-fastapi-instrumentator) plus ML metrics:
-`diabetes\_predictions\_total{result}`, `diabetes\_risk\_probability`,
-`diabetes\_inference\_seconds`, `diabetes\_prediction\_errors\_total{reason}`, `diabetes\_model\_loaded`.
-
-**Alerts** (`prometheus/alert\_rules.yml`): ApiDown, HighErrorRate (>5% 5xx),
-SlowResponses (p95 > 1 s), ModelNotLoaded.
-
-**Logs**: JSON lines on stdout with `level`, `message`, `path`, `status`, `duration\_ms`,
-`request\_id`, `student\_id`. Alloy ships them to Loki and turns `level` into a label.
-
-## Project structure
+## Project layout
 
 ```
-app/            FastAPI application (main.py, logging\_config.py)
-data/           Pima Indians Diabetes data set (768 rows)
-model/          trained model is written here (not committed)
-tests/          pytest tests
-train.py        model training script
-prometheus/     scrape config + alert rules
-grafana/        provisioned data sources + dashboard JSON
-alloy/          log collector config (Docker → Loki)
-scripts/        traffic generator, dashboard helpers
-docs/           architecture diagram
+app/          FastAPI app and logging setup
+alloy/        log collector config
+data/         training data
+docs/         architecture diagram
+grafana/      provisioned data sources and dashboard
+model/        trained model output (not committed)
+prometheus/   scrape config and alert rules
+scripts/      traffic generator and helpers
+tests/        pytest suite
+train.py      training script
 ```
 
-## Data set
+## Data
 
-Pima Indians Diabetes Database - National Institute of Diabetes and Digestive and Kidney Diseases,
-distributed via the UCI Machine Learning Repository / Kaggle.
-
+Pima Indians Diabetes Database (National Institute of Diabetes and Digestive and Kidney Diseases),
+available from the UCI Machine Learning Repository and Kaggle.
